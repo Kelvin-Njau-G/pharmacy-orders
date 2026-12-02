@@ -18,9 +18,9 @@ const MpesaIcon = ({ active }) => (
   </svg>
 )
 
-export default function Sidebar() {
+export default function Sidebar({ collapsed, onToggle }) {
   const { isAdmin } = useAuth()
-  const location = useLocation()
+  const location    = useLocation()
 
   const ordersPath  = isAdmin ? '/admin'    : '/dashboard'
   const ordersMatch = location.pathname.startsWith('/admin') ||
@@ -28,51 +28,63 @@ export default function Sidebar() {
                       location.pathname.startsWith('/orders')
   const mpesaMatch  = location.pathname.startsWith('/mpesa')
 
+  const linkBase = `group flex items-center rounded-xl text-sm font-semibold transition-colors
+    ${collapsed ? 'justify-center px-0 py-3' : 'gap-3 px-3 py-2.5'}`
+
+  const linkActive   = 'bg-brand-light text-brand'
+  const linkInactive = 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+
   return (
-    <aside className="w-56 flex-shrink-0 bg-white border-r border-gray-200 flex flex-col min-h-screen">
+    <aside className={`flex-shrink-0 bg-white border-r border-gray-200 flex flex-col min-h-screen
+      overflow-hidden transition-[width] duration-200 ease-in-out
+      ${collapsed ? 'w-14' : 'w-56'}`}>
 
       {/* Branding */}
-      <div className="px-5 py-5 border-b border-gray-100">
-        <NavLink to={ordersPath} className="flex items-center gap-2.5">
-          <img src={logo} alt="AfyaNzima" className="h-9 w-auto" />
-          <div>
-            <p className="font-extrabold text-brand text-sm leading-tight tracking-tight">AfyaNzima</p>
-            <p className="text-[10px] font-semibold text-gray-400 leading-tight tracking-wide uppercase">Orders</p>
-          </div>
+      <div className={`border-b border-gray-100 flex items-center
+        ${collapsed ? 'justify-center px-0 py-5' : 'px-5 py-5'}`}>
+        <NavLink to={ordersPath}
+          className={`flex items-center ${collapsed ? 'justify-center' : 'gap-2.5'}`}>
+          <img src={logo} alt="AfyaNzima" className="h-9 w-auto flex-shrink-0" />
+          {!collapsed && (
+            <div>
+              <p className="font-extrabold text-brand text-sm leading-tight tracking-tight">AfyaNzima</p>
+              <p className="text-[10px] font-semibold text-gray-400 leading-tight tracking-wide uppercase">Orders</p>
+            </div>
+          )}
         </NavLink>
       </div>
 
-      {/* Navigation */}
-      <nav className="flex-1 px-3 py-4 space-y-1">
-        {/* Orders */}
-        <NavLink
-          to={ordersPath}
-          className={`group flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
-            ordersMatch
-              ? 'bg-brand-light text-brand'
-              : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-          }`}
-        >
+      {/* Nav */}
+      <nav className={`flex-1 py-4 space-y-1 ${collapsed ? 'px-1.5' : 'px-3'}`}>
+        <NavLink to={ordersPath}
+          title={collapsed ? 'Orders' : undefined}
+          className={`${linkBase} ${ordersMatch ? linkActive : linkInactive}`}>
           <OrdersIcon active={ordersMatch} />
-          Orders
+          {!collapsed && 'Orders'}
         </NavLink>
 
-        {/* M-Pesa */}
-        <NavLink
-          to="/mpesa"
-          className={`group flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
-            mpesaMatch
-              ? 'bg-brand-light text-brand'
-              : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-          }`}
-        >
+        <NavLink to="/mpesa"
+          title={collapsed ? 'M-Pesa' : undefined}
+          className={`${linkBase} ${mpesaMatch ? linkActive : linkInactive}`}>
           <MpesaIcon active={mpesaMatch} />
-          M-Pesa
+          {!collapsed && 'M-Pesa'}
         </NavLink>
       </nav>
 
-      {/* Footer spacer */}
-      <div className="h-6" />
+      {/* Collapse toggle */}
+      <div className="border-t border-gray-100 p-2">
+        <button onClick={onToggle}
+          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          className="w-full flex items-center justify-center py-2 rounded-xl text-gray-400
+            hover:bg-gray-50 hover:text-gray-600 transition-colors">
+          {/* Double-chevron left; rotated 180° when collapsed to point right */}
+          <svg className={`w-4 h-4 transition-transform duration-200 ${collapsed ? 'rotate-180' : ''}`}
+            fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+              d="M11 19l-7-7 7-7M18 19l-7-7 7-7" />
+          </svg>
+        </button>
+      </div>
     </aside>
   )
 }

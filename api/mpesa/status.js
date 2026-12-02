@@ -1,4 +1,7 @@
 // api/mpesa/status.js
+// GET /api/mpesa/status?attempt_id=<uuid>
+// Returns the current status of one STK Push attempt,
+// including receipt_number once the callback has written it.
 
 async function getSupabase() {
   const { createClient } = await import('@supabase/supabase-js')
@@ -18,11 +21,12 @@ export default async function handler(req, res) {
     const supabase = await getSupabase()
     const { data, error } = await supabase
       .from('mpesa_attempts')
-      .select('id, status, result_code, result_desc, phone, amount, created_at')
+      .select('id, status, result_code, result_desc, phone, amount, receipt_number, created_at')
       .eq('id', attempt_id)
       .single()
 
     if (error || !data) return res.status(404).json({ error: 'Attempt not found' })
+
     res.setHeader('Cache-Control', 'no-store')
     return res.status(200).json(data)
   } catch (err) {
