@@ -1,28 +1,412 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useAuth } from '../contexts/AuthContext'
+import { supabase } from '../lib/supabase'
 import MpesaIssuesModal from '../components/MpesaIssuesModal'
 
+// Safaricom Daraja paybill for the 8 AfyaNzima facilities.
+// Facilities with a different paybill_number use another provider (e.g. I&M Bank)
+// and cannot use STK Push.
+const DARAJA_SHORTCODE = '4319829'
+
+const PHONE_RE = /^(\+?254|0)(7|1)\d{8}$/
+
+function displayPhone(raw) {
+  const clean = String(raw).trim().replace(/^\+?254/, '0')
+  return clean.length === 10
+    ? `${clean.slice(0, 4)} ${clean.slice(4, 7)} ${clean.slice(7)}`
+    : clean
+}
+
+function fmtKES(n) {
+  return `KES ${Number(n).toLocaleString('en-KE')}`
+}
+
+// ── Idle: STK Push form ───────────────────────────────────────────────────────
+function StkForm({ initialPhone, initialAmount, onPending }) {
+  const [phone,     setPhone]     = useState(initialPhone  || '')
+  const [amount,    setAmount]    = useState(initialAmount ? String(initialAmount) : '')
+  const [phoneErr,  setPhoneErr]  = useState('')
+  const [submitErr, setSubmitErr] = useState('')
+  const [sending,   setSending]   = useState(false)
+
+  const { profile, user } = useAuth()
+  const [facility, setFacility] = useState(null)
+  const [facLoad,  setFacLoad]  = useState(true)
+
+  useEffect(() => {
+    if (!profile?.pharmacy_location) return
+    supabase
+      .from('facilities')
+      .select('id, name, paybill_number, paybill_account_number')
+      .eq('name', profile.pharmacy_location)
+      .single()
+      .then(({ data }) => { setFacility(data); setFacLoad(false) })
+  }, [profile?.pharmacy_location])
+
+  if (facLoad) {
+    return (
+      <div className="flex justify-center py-16">
+        <div className="animate-spin rounded-full h-7 w-7 border-b-2 border-brand" />
+      </div>
+    )
+  }
+
+  // Facility not configured
+  if (!facility?.paybill_number) {
+    return (
+      <div className="max-w-sm mx-auto">
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center">
+          <svg className="w-8 h-8 text-amber-500 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+              d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+          </svg>
+          <p className="text-sm font-bold text-amber-800 mb-1">M-Pesa not configured</p>
+          <p className="text-xs text-amber-700 font-medium">
+            Ask an admin to set the paybill and account number for{' '}
+            <strong>{profile?.pharmacy_location}</strong> in Admin console → Facilities.
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  // Different provider (e.g. I&M Bank for Qaalane)
+  if (facility.paybill_number !== DARAJA_SHORTCODE) {
+    return (
+      <div className="max-w-sm mx-auto">
+        <div className="bg-blue-50 border border-blue-200 rounded-2xl p-6 text-center">
+          <svg className="w-8 h-8 text-blue-400 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+              d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <p className="text-sm font-bold text-blue-800 mb-1">STK Push not available</p>
+          <p className="text-xs text-blue-700 font-medium">
+            This facility uses paybill <strong>{facility.paybill_number}</strong>, which is not
+            the Safaricom Daraja paybill. Payments are collected directly — no STK prompt is needed.
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  async function send() {
+    setPhoneErr(''); setSubmitErr('')
+    if (!PHONE_RE.test(phone.trim())) {
+      setPhoneErr('Enter a valid Kenyan number starting with 07 or 01')
+      return
+    }
+    const amt = Math.round(Number(amount))
+    if (!amt || amt < 1) {
+      setSubmitErr('Enter an amount of at least KES 1')
+      return
+    }
+    setSending(true)
+    try {
+      const r = await fetch('/api/mpesa/initiate', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone:          phone.trim(),
+          amount:         amt,
+          branch_id:      facility.id,
+          user_id:        user?.id ?? null,
+          account_number: facility.paybill_account_number ?? null,
+        }),
+      })
+      const d = await r.json()
+      if (!r.ok) {
+        setSubmitErr(d.error || 'Failed to send prompt. Please try again.')
+        setSending(false)
+        return
+      }
+      onPending({ attemptId: d.attempt_id, phone: phone.trim(), amount: amt })
+    } catch {
+      setSubmitErr('Network error. Please try again.')
+      setSending(false)
+    }
+  }
+
+  return (
+    <div className="max-w-sm mx-auto">
+      <div className="bg-white rounded-2xl border border-gray-200 p-6">
+        <h2 className="text-sm font-extrabold text-gray-800 mb-5 uppercase tracking-wide">
+          Send M-Pesa prompt
+        </h2>
+
+        <div className="space-y-4">
+          {/* Phone */}
+          <div>
+            <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wide">
+              Customer phone <span className="text-red-400">*</span>
+            </label>
+            <input
+              type="tel"
+              value={phone}
+              onChange={e => { setPhone(e.target.value); setPhoneErr('') }}
+              onBlur={() => {
+                if (phone && !PHONE_RE.test(phone.trim()))
+                  setPhoneErr('Enter a valid Kenyan number starting with 07 or 01')
+              }}
+              placeholder="e.g. 0712 345 678"
+              className={`w-full px-3 py-2.5 border rounded-lg text-sm font-medium
+                focus:outline-none focus:ring-2 focus:ring-brand
+                ${phoneErr ? 'border-red-400 bg-red-50' : 'border-gray-300'}`}
+            />
+            {phoneErr && (
+              <p className="text-xs text-red-500 font-medium mt-1">{phoneErr}</p>
+            )}
+          </div>
+
+          {/* Amount */}
+          <div>
+            <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wide">
+              Amount <span className="text-red-400">*</span>
+            </label>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-gray-500 whitespace-nowrap">KES</span>
+              <input
+                type="number"
+                min="1"
+                step="1"
+                value={amount}
+                onChange={e => { setAmount(e.target.value); setSubmitErr('') }}
+                placeholder="0"
+                className="flex-1 px-3 py-2.5 border border-gray-300 rounded-lg text-sm font-medium
+                  focus:outline-none focus:ring-2 focus:ring-brand"
+              />
+            </div>
+          </div>
+
+          {submitErr && (
+            <p className="text-xs font-medium text-red-600 bg-red-50 border border-red-100
+              rounded-lg px-3 py-2">
+              {submitErr}
+            </p>
+          )}
+
+          <button
+            onClick={send}
+            disabled={sending}
+            className="w-full bg-brand hover:bg-brand-dark text-white text-sm font-bold
+              py-3 rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+            {sending ? 'Sending…' : 'Send M-Pesa Prompt'}
+          </button>
+
+          {facility.paybill_account_number && (
+            <p className="text-[10px] text-gray-400 text-center leading-snug">
+              Paybill <strong>{facility.paybill_number}</strong> · Account{' '}
+              <strong>{facility.paybill_account_number}</strong>
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ── Pending ───────────────────────────────────────────────────────────────────
+function PendingCard({ phone, amount, onCancel }) {
+  const [seconds, setSeconds] = useState(60)
+
+  useEffect(() => {
+    if (seconds <= 0) return
+    const t = setTimeout(() => setSeconds(s => s - 1), 1000)
+    return () => clearTimeout(t)
+  }, [seconds])
+
+  return (
+    <div className="max-w-sm mx-auto">
+      <div className="bg-white rounded-2xl border border-gray-200 p-8 text-center">
+        <div className="w-14 h-14 rounded-full border-4 border-brand border-t-transparent
+          animate-spin mx-auto mb-5" />
+        <p className="text-base font-extrabold text-gray-900 mb-3">Waiting for payment…</p>
+        <div className="bg-gray-50 rounded-xl px-4 py-3 mb-5 text-left inline-block w-full">
+          <p className="text-xs text-gray-500 font-medium">
+            Phone: <span className="text-gray-900 font-bold">{displayPhone(phone)}</span>
+          </p>
+          <p className="text-xs text-gray-500 font-medium mt-0.5">
+            Amount: <span className="text-gray-900 font-bold">{fmtKES(amount)}</span>
+          </p>
+        </div>
+        <p className="text-xs text-gray-400 mb-6">
+          Ask the customer to check their phone and enter their M-Pesa PIN.
+        </p>
+        <div className="flex items-center justify-between">
+          <button
+            onClick={onCancel}
+            className="text-xs text-gray-400 hover:text-gray-700 font-semibold
+              border border-gray-200 px-4 py-2 rounded-lg hover:border-gray-300 transition-colors">
+            Cancel
+          </button>
+          <span className={`text-xs font-bold tabular-nums ${seconds <= 15 ? 'text-red-500' : 'text-gray-400'}`}>
+            Expires in {seconds}s
+          </span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ── Success ───────────────────────────────────────────────────────────────────
+function SuccessCard({ phone, amount, onReset }) {
+  return (
+    <div className="max-w-sm mx-auto">
+      <div className="bg-white rounded-2xl border border-gray-200 p-8 text-center">
+        <div className="w-14 h-14 rounded-full bg-green-50 flex items-center justify-center mx-auto mb-4">
+          <svg className="w-7 h-7 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+          </svg>
+        </div>
+        <p className="text-base font-extrabold text-gray-900 mb-3">Payment received!</p>
+        <div className="bg-green-50 rounded-xl px-4 py-3 mb-6 text-left inline-block w-full">
+          <p className="text-xs text-green-700 font-medium">
+            Phone: <span className="font-bold">{displayPhone(phone)}</span>
+          </p>
+          <p className="text-xs text-green-700 font-medium mt-0.5">
+            Amount: <span className="font-bold">{fmtKES(amount)}</span>
+          </p>
+        </div>
+        <button
+          onClick={onReset}
+          className="w-full bg-brand hover:bg-brand-dark text-white text-sm font-bold
+            py-3 rounded-xl transition-colors">
+          Send another payment
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// ── Failed / timeout ──────────────────────────────────────────────────────────
+function FailedCard({ phone, amount, message, timedOut, onRetry, onReset }) {
+  return (
+    <div className="max-w-sm mx-auto">
+      <div className="bg-white rounded-2xl border border-gray-200 p-8 text-center">
+        <div className={`w-14 h-14 rounded-full flex items-center justify-center mx-auto mb-4
+          ${timedOut ? 'bg-gray-100' : 'bg-red-50'}`}>
+          {timedOut ? (
+            <svg className="w-7 h-7 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+          ) : (
+            <svg className="w-7 h-7 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          )}
+        </div>
+        <p className="text-base font-extrabold text-gray-900 mb-1">
+          {timedOut ? 'No response' : 'Payment failed'}
+        </p>
+        <p className="text-xs text-gray-500 font-medium mb-4">
+          {timedOut
+            ? 'The customer did not respond within 60 seconds.'
+            : (message || 'The payment was not completed.')}
+        </p>
+        <div className="bg-gray-50 rounded-xl px-4 py-3 mb-6 text-left">
+          <p className="text-xs text-gray-500 font-medium">
+            Phone: <span className="text-gray-900 font-bold">{displayPhone(phone)}</span>
+          </p>
+          <p className="text-xs text-gray-500 font-medium mt-0.5">
+            Amount: <span className="text-gray-900 font-bold">{fmtKES(amount)}</span>
+          </p>
+        </div>
+        <div className="flex gap-3">
+          <button
+            onClick={onRetry}
+            className="flex-1 bg-brand hover:bg-brand-dark text-white text-sm font-bold
+              py-2.5 rounded-xl transition-colors">
+            Try again
+          </button>
+          <button
+            onClick={onReset}
+            className="flex-1 border border-gray-200 text-gray-600 hover:border-gray-300
+              text-sm font-semibold py-2.5 rounded-xl transition-colors">
+            Change details
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ── Main page ─────────────────────────────────────────────────────────────────
 export default function MpesaPage() {
   const { profile, user } = useAuth()
   const [mpesaIssuesOpen, setMpesaIssuesOpen] = useState(false)
+
+  // STK flow state
+  const [phase,     setPhase]     = useState('idle')   // idle | pending | success | failed | timeout
+  const [attemptId, setAttemptId] = useState(null)
+  const [stkPhone,  setStkPhone]  = useState('')
+  const [stkAmount, setStkAmount] = useState(null)
+  const [errorMsg,  setErrorMsg]  = useState('')
+
+  // Poll mpesa_attempts every 5 s while pending
+  useEffect(() => {
+    if (phase !== 'pending' || !attemptId) return
+    const start = Date.now()
+    const interval = setInterval(async () => {
+      // Auto-timeout after 70 s (Daraja prompt expires at 60 s)
+      if (Date.now() - start > 70_000) {
+        setPhase('timeout')
+        return
+      }
+      try {
+        const r = await fetch(`/api/mpesa/status?attempt_id=${attemptId}`)
+        if (!r.ok) return
+        const d = await r.json()
+        if (d.status === 'success') {
+          setPhase('success')
+        } else if (d.status === 'failed') {
+          setErrorMsg(d.result_desc || 'The customer did not complete the payment.')
+          setPhase('failed')
+        }
+        // 'pending' → keep polling
+      } catch {
+        // network error — will retry on next tick
+      }
+    }, 5000)
+    return () => clearInterval(interval)
+  }, [phase, attemptId])
+
+  function handlePending({ attemptId, phone, amount }) {
+    setAttemptId(attemptId)
+    setStkPhone(phone)
+    setStkAmount(amount)
+    setPhase('pending')
+  }
+
+  function handleRetry() {
+    // Keep phone + amount, go back to idle form (pre-filled)
+    setAttemptId(null)
+    setErrorMsg('')
+    setPhase('idle')
+  }
+
+  function handleReset() {
+    // Clear everything
+    setAttemptId(null)
+    setStkPhone('')
+    setStkAmount(null)
+    setErrorMsg('')
+    setPhase('idle')
+  }
 
   return (
     <div className="max-w-5xl mx-auto px-6 py-8">
 
       {/* Page header */}
-      <div className="flex items-start justify-between mb-6">
+      <div className="flex items-start justify-between mb-8">
         <div>
           <h1 className="text-xl font-extrabold text-gray-900">M-Pesa</h1>
           <p className="text-sm text-gray-400 mt-0.5 font-medium">{profile?.pharmacy_location}</p>
         </div>
-
-        {/* Report an issue */}
         <button
           onClick={() => setMpesaIssuesOpen(true)}
           className="inline-flex items-center gap-1.5 bg-white hover:bg-gray-50 text-gray-600
             text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors border border-gray-200
-            hover:border-gray-300"
-        >
+            hover:border-gray-300">
           <svg className="w-3.5 h-3.5 text-green-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
               d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
@@ -31,19 +415,41 @@ export default function MpesaPage() {
         </button>
       </div>
 
-      {/* Coming soon — payments feature placeholder */}
-      <div className="bg-white rounded-2xl border border-gray-200 px-8 py-16 text-center">
-        <div className="w-14 h-14 rounded-2xl bg-green-50 flex items-center justify-center mx-auto mb-4">
-          <svg className="w-7 h-7 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-              d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
-          </svg>
-        </div>
-        <h2 className="text-base font-extrabold text-gray-800 mb-2">M-Pesa payments</h2>
-        <p className="text-sm text-gray-400 font-medium max-w-xs mx-auto">
-          STK Push and transaction history will appear here. Coming soon.
-        </p>
-      </div>
+      {/* STK Push section */}
+      {phase === 'idle' && (
+        <StkForm
+          initialPhone={stkPhone}
+          initialAmount={stkAmount}
+          onPending={handlePending}
+        />
+      )}
+
+      {phase === 'pending' && (
+        <PendingCard
+          phone={stkPhone}
+          amount={stkAmount}
+          onCancel={handleReset}
+        />
+      )}
+
+      {phase === 'success' && (
+        <SuccessCard
+          phone={stkPhone}
+          amount={stkAmount}
+          onReset={handleReset}
+        />
+      )}
+
+      {(phase === 'failed' || phase === 'timeout') && (
+        <FailedCard
+          phone={stkPhone}
+          amount={stkAmount}
+          message={errorMsg}
+          timedOut={phase === 'timeout'}
+          onRetry={handleRetry}
+          onReset={handleReset}
+        />
+      )}
 
       {/* M-Pesa Issue modal */}
       {mpesaIssuesOpen && profile && (
