@@ -5,7 +5,6 @@ import { supabase } from '../lib/supabase'
 import { calculateMaxQty, checkHmisVariance } from '../lib/validation'
 import { fetchOutOfStock } from '../lib/googleSheets'
 import { fetchSellThrough, computeMetrics, itemStatus, STATUS_CLASSES } from '../lib/sellThrough'
-import Navbar from '../components/Navbar'
 import StatusBadge from '../components/StatusBadge'
 import ProductSearch from '../components/ProductSearch'
 
@@ -640,15 +639,13 @@ export default function OrderForm() {
   }
 
   if (loading) return (
-    <div className="min-h-screen bg-gray-50"><Navbar />
-      <div className="flex justify-center py-24"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-brand" /></div>
+    <div className="flex justify-center py-24">
+      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-brand" />
     </div>
   )
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <Navbar />
-      <div className="max-w-4xl mx-auto px-6 py-8">
+    <div className="max-w-4xl mx-auto px-6 py-8">
 
         {/* Header */}
         <div className="flex items-start justify-between mb-6">
@@ -1198,7 +1195,6 @@ export default function OrderForm() {
               }
             </div>
         }
-      </div>
     </div>
   )
 }

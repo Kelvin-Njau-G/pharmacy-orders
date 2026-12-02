@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { fetchSellThrough, computeMetrics } from '../lib/sellThrough'
 import { useAuth } from '../contexts/AuthContext'
-import Navbar from '../components/Navbar'
 import StatusBadge from '../components/StatusBadge'
 import StockHistoryReport from '../components/StockHistoryReport'
 
@@ -208,6 +207,8 @@ export default function AdminConsole() {
   const [facBusy,     setFacBusy]     = useState(false)
   const [facMsg,      setFacMsg]      = useState({ type:null, text:'' })
   const [editBudget,  setEditBudget]  = useState({})
+  const [editMpesa,   setEditMpesa]   = useState({}) // { [facId]: { paybill_number, paybill_account_number } }
+  const [mpesaSaving, setMpesaSaving] = useState({})
 
   useEffect(() => { fetchFacList() }, [])
 
@@ -245,6 +246,34 @@ export default function AdminConsole() {
     await supabase.from('facilities').update({ is_active: !current }).eq('id', id)
     setFacList(prev => prev.map(f => f.id === id ? { ...f, is_active: !current } : f))
     fetchFacilities()
+  }
+
+  function openMpesaEdit(fac) {
+    setEditMpesa(prev => ({
+      ...prev,
+      [fac.id]: {
+        paybill_number:        fac.paybill_number        || '',
+        paybill_account_number: fac.paybill_account_number || '',
+      },
+    }))
+  }
+
+  async function saveMpesaConfig(id) {
+    const vals = editMpesa[id] || {}
+    setMpesaSaving(prev => ({ ...prev, [id]: true }))
+    const { error } = await supabase.from('facilities').update({
+      paybill_number:         vals.paybill_number?.trim()        || null,
+      paybill_account_number: vals.paybill_account_number?.trim() || null,
+    }).eq('id', id)
+    if (!error) {
+      setFacList(prev => prev.map(f => f.id === id ? {
+        ...f,
+        paybill_number:         vals.paybill_number?.trim()        || null,
+        paybill_account_number: vals.paybill_account_number?.trim() || null,
+      } : f))
+      setEditMpesa(prev => { const n = { ...prev }; delete n[id]; return n })
+    }
+    setMpesaSaving(prev => { const n = { ...prev }; delete n[id]; return n })
   }
 
   // ── SETTINGS ─────────────────────────────────────────────────────────────────
@@ -320,10 +349,8 @@ export default function AdminConsole() {
 
   // ── RENDER ────────────────────────────────────────────────────────────────────
   return (
-    <div className="min-h-screen bg-gray-50">
-      <Navbar />
-      <div className="max-w-6xl mx-auto px-6 py-8">
-        <h1 className="text-xl font-extrabold text-gray-900 mb-6">Admin console</h1>
+    <div className="max-w-6xl mx-auto px-6 py-8">
+      <h1 className="text-xl font-extrabold text-gray-900 mb-6">Admin console</h1>
 
         <div className="border-b border-gray-200 mb-6 flex gap-0 overflow-x-auto">
           {TABS.map(t => (
@@ -668,14 +695,16 @@ export default function AdminConsole() {
                   <thead>
                     <tr className="border-b border-gray-100 bg-gray-50">
                       <th className="px-5 py-3.5 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Facility name</th>
-                      <th className="px-5 py-3.5 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Discretionary budget / order</th>
+                      <th className="px-5 py-3.5 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Budget / order</th>
+                      <th className="px-5 py-3.5 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">M-Pesa config</th>
                       <th className="px-5 py-3.5 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Status</th>
-                      <th className="px-5 py-3.5 w-40"></th>
+                      <th className="px-5 py-3.5 w-48"></th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-gray-50">
+                  <tbody className="divide-y divide-gray-100">
                     {facList.map(fac => (
-                      <tr key={fac.id} className={`hover:bg-gray-50 ${!fac.is_active ? 'opacity-50' : ''}`}>
+                      <Fragment key={fac.id}>
+                      <tr className={`hover:bg-gray-50 ${!fac.is_active ? 'opacity-50' : ''}`}>
                         <td className="px-5 py-4 font-semibold text-gray-800">{fac.name}</td>
                         <td className="px-5 py-4">
                           {editBudget[fac.id] !== undefined ? (
@@ -698,17 +727,96 @@ export default function AdminConsole() {
                           )}
                         </td>
                         <td className="px-5 py-4">
+                          {fac.paybill_number || fac.paybill_account_number ? (
+                            <div className="text-xs text-gray-600 space-y-0.5 font-medium">
+                              {fac.paybill_number && (
+                                <div><span className="text-gray-400">Paybill:</span> {fac.paybill_number}</div>
+                              )}
+                              {fac.paybill_account_number && (
+                                <div><span className="text-gray-400">Acct:</span> {fac.paybill_account_number}</div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-xs text-gray-300 font-medium">Not configured</span>
+                          )}
+                        </td>
+                        <td className="px-5 py-4">
                           <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${fac.is_active ? 'bg-green-50 text-green-700 ring-1 ring-green-200' : 'bg-gray-50 text-gray-500 ring-1 ring-gray-200'}`}>
                             {fac.is_active ? 'Active' : 'Inactive'}
                           </span>
                         </td>
                         <td className="px-5 py-4 text-right">
-                          <button onClick={() => toggleFacActive(fac.id, fac.is_active)}
-                            className="text-xs text-gray-400 hover:text-gray-700 font-bold border border-gray-200 px-3 py-1.5 rounded-lg hover:border-gray-300">
-                            {fac.is_active ? 'Deactivate' : 'Activate'}
-                          </button>
+                          <div className="flex items-center gap-2 justify-end">
+                            <button
+                              onClick={() => editMpesa[fac.id]
+                                ? setEditMpesa(prev => { const n={...prev}; delete n[fac.id]; return n })
+                                : openMpesaEdit(fac)
+                              }
+                              className={`text-xs font-bold border px-3 py-1.5 rounded-lg transition-colors ${
+                                editMpesa[fac.id]
+                                  ? 'text-gray-400 border-gray-200 hover:border-gray-300'
+                                  : 'text-brand border-brand/30 hover:bg-brand-light'
+                              }`}>
+                              {editMpesa[fac.id] ? 'Cancel' : 'M-Pesa'}
+                            </button>
+                            <button onClick={() => toggleFacActive(fac.id, fac.is_active)}
+                              className="text-xs text-gray-400 hover:text-gray-700 font-bold border border-gray-200 px-3 py-1.5 rounded-lg hover:border-gray-300">
+                              {fac.is_active ? 'Deactivate' : 'Activate'}
+                            </button>
+                          </div>
                         </td>
                       </tr>
+
+                      {/* M-Pesa config inline edit */}
+                      {editMpesa[fac.id] && (
+                        <tr className="bg-green-50 border-b border-green-100">
+                          <td colSpan={5} className="px-5 py-4">
+                            <p className="text-xs font-bold text-gray-700 mb-3 uppercase tracking-wide">
+                              M-Pesa configuration — {fac.name}
+                            </p>
+                            <div className="flex flex-wrap items-end gap-4">
+                              <div>
+                                <label className="block text-[10px] font-bold text-gray-500 mb-1 uppercase tracking-wide">Paybill number</label>
+                                <input
+                                  type="text"
+                                  value={editMpesa[fac.id].paybill_number}
+                                  onChange={e => setEditMpesa(prev => ({
+                                    ...prev,
+                                    [fac.id]: { ...prev[fac.id], paybill_number: e.target.value }
+                                  }))}
+                                  placeholder="e.g. 4319829"
+                                  className="px-3 py-1.5 border border-gray-300 rounded-lg text-sm font-mono font-medium
+                                    focus:outline-none focus:ring-2 focus:ring-brand w-36"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-[10px] font-bold text-gray-500 mb-1 uppercase tracking-wide">Account number</label>
+                                <input
+                                  type="text"
+                                  value={editMpesa[fac.id].paybill_account_number}
+                                  onChange={e => setEditMpesa(prev => ({
+                                    ...prev,
+                                    [fac.id]: { ...prev[fac.id], paybill_account_number: e.target.value }
+                                  }))}
+                                  placeholder="e.g. WLMC001"
+                                  className="px-3 py-1.5 border border-gray-300 rounded-lg text-sm font-mono font-medium
+                                    focus:outline-none focus:ring-2 focus:ring-brand w-36"
+                                />
+                              </div>
+                              <button
+                                onClick={() => saveMpesaConfig(fac.id)}
+                                disabled={mpesaSaving[fac.id]}
+                                className="text-xs bg-brand text-white font-bold px-3 py-2 rounded-lg hover:bg-brand-dark disabled:opacity-50">
+                                {mpesaSaving[fac.id] ? 'Saving…' : 'Save'}
+                              </button>
+                            </div>
+                            <p className="text-[10px] text-gray-400 mt-2">
+                              The account number is used to route incoming C2B payments to this branch. Leave blank if this branch shares the default paybill without a unique account number.
+                            </p>
+                          </td>
+                        </tr>
+                      )}
+                      </Fragment>
                     ))}
                   </tbody>
                 </table>
@@ -785,7 +893,6 @@ export default function AdminConsole() {
             )}
           </div>
         )}
-      </div>
     </div>
   )
 }
