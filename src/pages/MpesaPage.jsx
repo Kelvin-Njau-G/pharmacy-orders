@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
 import MpesaIssuesModal from '../components/MpesaIssuesModal'
@@ -23,6 +23,16 @@ function fmtTime(ts) {
   })
 }
 
+function getCutoff(range) {
+  const h = 60 * 60 * 1000
+  const now = Date.now()
+  if (range === '60min')  return new Date(now - h).toISOString()
+  if (range === '3hr')    return new Date(now - 3 * h).toISOString()
+  if (range === 'today')  { const d = new Date(); d.setHours(0,0,0,0); return d.toISOString() }
+  if (range === '7days')  return new Date(now - 7 * 24 * h).toISOString()
+  return null  // 'all'
+}
+
 // ── Copy button ───────────────────────────────────────────────────────────────
 function CopyButton({ text, className = '' }) {
   const [copied, setCopied] = useState(false)
@@ -31,8 +41,7 @@ function CopyButton({ text, className = '' }) {
     catch {}
   }
   return (
-    <button onClick={copy} title="Copy reference"
-      className={`transition-colors flex-shrink-0 ${className}`}>
+    <button onClick={copy} title="Copy reference" className={`transition-colors flex-shrink-0 ${className}`}>
       {copied
         ? <svg className="w-4 h-4 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
@@ -88,10 +97,7 @@ function StkForm({ facility, userId, initialPhone, initialAmount, onPending }) {
 
   async function send() {
     setPhoneErr(''); setSubmitErr('')
-    if (!PHONE_RE.test(phone.trim())) {
-      setPhoneErr('Enter a valid Kenyan number starting with 07 or 01')
-      return
-    }
+    if (!PHONE_RE.test(phone.trim())) { setPhoneErr('Enter a valid Kenyan number starting with 07 or 01'); return }
     const amt = Math.round(Number(amount))
     if (!amt || amt < 1) { setSubmitErr('Enter an amount of at least KES 1'); return }
     setSending(true)
@@ -115,9 +121,7 @@ function StkForm({ facility, userId, initialPhone, initialAmount, onPending }) {
 
   return (
     <div className="bg-white rounded-2xl border border-gray-200 p-6">
-      <h2 className="text-sm font-extrabold text-gray-800 mb-5 uppercase tracking-wide">
-        Send M-Pesa prompt
-      </h2>
+      <h2 className="text-sm font-extrabold text-gray-800 mb-5 uppercase tracking-wide">Send M-Pesa prompt</h2>
       <div className="space-y-4">
         <div>
           <label className="block text-xs font-bold text-gray-600 mb-1.5 uppercase tracking-wide">
@@ -127,8 +131,7 @@ function StkForm({ facility, userId, initialPhone, initialAmount, onPending }) {
             onChange={e => { setPhone(e.target.value); setPhoneErr('') }}
             onBlur={() => { if (phone && !PHONE_RE.test(phone.trim())) setPhoneErr('Enter a valid Kenyan number starting with 07 or 01') }}
             placeholder="e.g. 0712 345 678"
-            className={`w-full px-3 py-2.5 border rounded-lg text-sm font-medium
-              focus:outline-none focus:ring-2 focus:ring-brand
+            className={`w-full px-3 py-2.5 border rounded-lg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-brand
               ${phoneErr ? 'border-red-400 bg-red-50' : 'border-gray-300'}`}
           />
           {phoneErr && <p className="text-xs text-red-500 font-medium mt-1">{phoneErr}</p>}
@@ -142,8 +145,7 @@ function StkForm({ facility, userId, initialPhone, initialAmount, onPending }) {
             <input type="number" min="1" step="1" value={amount}
               onChange={e => { setAmount(e.target.value); setSubmitErr('') }}
               placeholder="0"
-              className="flex-1 px-3 py-2.5 border border-gray-300 rounded-lg text-sm font-medium
-                focus:outline-none focus:ring-2 focus:ring-brand"
+              className="flex-1 px-3 py-2.5 border border-gray-300 rounded-lg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-brand"
             />
           </div>
         </div>
@@ -153,14 +155,12 @@ function StkForm({ facility, userId, initialPhone, initialAmount, onPending }) {
           </p>
         )}
         <button onClick={send} disabled={sending}
-          className="w-full bg-brand hover:bg-brand-dark text-white text-sm font-bold
-            py-3 rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+          className="w-full bg-brand hover:bg-brand-dark text-white text-sm font-bold py-3 rounded-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
           {sending ? 'Sending…' : 'Send M-Pesa Prompt'}
         </button>
         {facility.paybill_account_number && (
           <p className="text-[10px] text-gray-400 text-center leading-snug">
-            Paybill <strong>{facility.paybill_number}</strong> · Account{' '}
-            <strong>{facility.paybill_account_number}</strong>
+            Paybill <strong>{facility.paybill_number}</strong> · Account <strong>{facility.paybill_account_number}</strong>
           </p>
         )}
       </div>
@@ -176,27 +176,18 @@ function PendingCard({ phone, amount, onCancel }) {
     const t = setTimeout(() => setSeconds(s => s - 1), 1000)
     return () => clearTimeout(t)
   }, [seconds])
-
   return (
     <div className="bg-white rounded-2xl border border-gray-200 p-8 text-center">
-      <div className="w-14 h-14 rounded-full border-4 border-brand border-t-transparent
-        animate-spin mx-auto mb-5" />
+      <div className="w-14 h-14 rounded-full border-4 border-brand border-t-transparent animate-spin mx-auto mb-5" />
       <p className="text-base font-extrabold text-gray-900 mb-3">Waiting for payment…</p>
       <div className="bg-gray-50 rounded-xl px-4 py-3 mb-5 text-left">
-        <p className="text-xs text-gray-500 font-medium">
-          Phone: <span className="text-gray-900 font-bold">{displayPhone(phone)}</span>
-        </p>
-        <p className="text-xs text-gray-500 font-medium mt-0.5">
-          Amount: <span className="text-gray-900 font-bold">{fmtKES(amount)}</span>
-        </p>
+        <p className="text-xs text-gray-500 font-medium">Phone: <span className="text-gray-900 font-bold">{displayPhone(phone)}</span></p>
+        <p className="text-xs text-gray-500 font-medium mt-0.5">Amount: <span className="text-gray-900 font-bold">{fmtKES(amount)}</span></p>
       </div>
-      <p className="text-xs text-gray-400 mb-6">
-        Ask the customer to check their phone and enter their M-Pesa PIN.
-      </p>
+      <p className="text-xs text-gray-400 mb-6">Ask the customer to check their phone and enter their M-Pesa PIN.</p>
       <div className="flex items-center justify-between">
         <button onClick={onCancel}
-          className="text-xs text-gray-400 hover:text-gray-700 font-semibold
-            border border-gray-200 px-4 py-2 rounded-lg hover:border-gray-300 transition-colors">
+          className="text-xs text-gray-400 hover:text-gray-700 font-semibold border border-gray-200 px-4 py-2 rounded-lg hover:border-gray-300 transition-colors">
           Cancel
         </button>
         <span className={`text-xs font-bold tabular-nums ${seconds <= 15 ? 'text-red-500' : 'text-gray-400'}`}>
@@ -208,7 +199,7 @@ function PendingCard({ phone, amount, onCancel }) {
 }
 
 // ── Success ───────────────────────────────────────────────────────────────────
-function SuccessCard({ phone, amount, receiptNumber, onReset }) {
+function SuccessCard({ phone, amount, receiptNumber, customerName, onReset }) {
   return (
     <div className="bg-white rounded-2xl border border-gray-200 p-8 text-center">
       <div className="w-14 h-14 rounded-full bg-green-50 flex items-center justify-center mx-auto mb-4">
@@ -217,16 +208,17 @@ function SuccessCard({ phone, amount, receiptNumber, onReset }) {
         </svg>
       </div>
       <p className="text-base font-extrabold text-gray-900 mb-3">Payment received!</p>
+
+      {/* Payment details */}
       <div className="bg-green-50 rounded-xl px-4 py-3 mb-3 text-left">
-        <p className="text-xs text-green-700 font-medium">
-          Phone: <span className="font-bold">{displayPhone(phone)}</span>
-        </p>
-        <p className="text-xs text-green-700 font-medium mt-0.5">
-          Amount: <span className="font-bold">{fmtKES(amount)}</span>
-        </p>
+        <p className="text-xs text-green-700 font-medium">Phone: <span className="font-bold">{displayPhone(phone)}</span></p>
+        <p className="text-xs text-green-700 font-medium mt-0.5">Amount: <span className="font-bold">{fmtKES(amount)}</span></p>
+        {customerName && (
+          <p className="text-xs text-green-700 font-medium mt-0.5">Name: <span className="font-bold">{customerName}</span></p>
+        )}
       </div>
 
-      {/* Receipt + copy button */}
+      {/* Reference + copy */}
       {receiptNumber && (
         <div className="bg-gray-50 rounded-xl px-4 py-3 mb-6 flex items-center justify-between">
           <div className="text-left">
@@ -238,8 +230,7 @@ function SuccessCard({ phone, amount, receiptNumber, onReset }) {
       )}
 
       <button onClick={onReset}
-        className="w-full bg-brand hover:bg-brand-dark text-white text-sm font-bold
-          py-3 rounded-xl transition-colors">
+        className="w-full bg-brand hover:bg-brand-dark text-white text-sm font-bold py-3 rounded-xl transition-colors">
         Send another payment
       </button>
     </div>
@@ -250,41 +241,29 @@ function SuccessCard({ phone, amount, receiptNumber, onReset }) {
 function FailedCard({ phone, amount, message, timedOut, onRetry, onReset }) {
   return (
     <div className="bg-white rounded-2xl border border-gray-200 p-8 text-center">
-      <div className={`w-14 h-14 rounded-full flex items-center justify-center mx-auto mb-4
-        ${timedOut ? 'bg-gray-100' : 'bg-red-50'}`}>
+      <div className={`w-14 h-14 rounded-full flex items-center justify-center mx-auto mb-4 ${timedOut ? 'bg-gray-100' : 'bg-red-50'}`}>
         {timedOut
           ? <svg className="w-7 h-7 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
-                d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
           : <svg className="w-7 h-7 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
             </svg>
         }
       </div>
-      <p className="text-base font-extrabold text-gray-900 mb-1">
-        {timedOut ? 'No response' : 'Payment failed'}
-      </p>
+      <p className="text-base font-extrabold text-gray-900 mb-1">{timedOut ? 'No response' : 'Payment failed'}</p>
       <p className="text-xs text-gray-500 font-medium mb-4">
         {timedOut ? 'The customer did not respond within 60 seconds.' : (message || 'The payment was not completed.')}
       </p>
       <div className="bg-gray-50 rounded-xl px-4 py-3 mb-6 text-left">
-        <p className="text-xs text-gray-500 font-medium">
-          Phone: <span className="text-gray-900 font-bold">{displayPhone(phone)}</span>
-        </p>
-        <p className="text-xs text-gray-500 font-medium mt-0.5">
-          Amount: <span className="text-gray-900 font-bold">{fmtKES(amount)}</span>
-        </p>
+        <p className="text-xs text-gray-500 font-medium">Phone: <span className="text-gray-900 font-bold">{displayPhone(phone)}</span></p>
+        <p className="text-xs text-gray-500 font-medium mt-0.5">Amount: <span className="text-gray-900 font-bold">{fmtKES(amount)}</span></p>
       </div>
       <div className="flex gap-3">
-        <button onClick={onRetry}
-          className="flex-1 bg-brand hover:bg-brand-dark text-white text-sm font-bold
-            py-2.5 rounded-xl transition-colors">
+        <button onClick={onRetry} className="flex-1 bg-brand hover:bg-brand-dark text-white text-sm font-bold py-2.5 rounded-xl transition-colors">
           Try again
         </button>
-        <button onClick={onReset}
-          className="flex-1 border border-gray-200 text-gray-600 hover:border-gray-300
-            text-sm font-semibold py-2.5 rounded-xl transition-colors">
+        <button onClick={onReset} className="flex-1 border border-gray-200 text-gray-600 hover:border-gray-300 text-sm font-semibold py-2.5 rounded-xl transition-colors">
           Change details
         </button>
       </div>
@@ -293,77 +272,133 @@ function FailedCard({ phone, amount, message, timedOut, onRetry, onReset }) {
 }
 
 // ── Transaction table ─────────────────────────────────────────────────────────
+const TIME_OPTIONS = [
+  { value: '60min', label: 'Past 60 mins' },
+  { value: '3hr',   label: 'Past 3 hours' },
+  { value: 'today', label: 'Today'        },
+  { value: '7days', label: 'Past 7 days'  },
+  { value: 'all',   label: 'All time'     },
+]
+
 function TransactionTable({ branchId, refreshKey }) {
-  const [txns,     setTxns]     = useState([])
-  const [loading,  setLoading]  = useState(true)
+  const [txns,      setTxns]      = useState([])
+  const [loading,   setLoading]   = useState(true)
+  const [timeRange, setTimeRange] = useState('60min')
+  const [search,    setSearch]    = useState('')
 
   async function load() {
     if (!branchId) return
     setLoading(true)
-    const { data } = await supabase
+    let q = supabase
       .from('mpesa_transactions')
-      .select('id, receipt_number, amount, source, paid_at')
+      .select('id, receipt_number, amount, source, paid_at, customer_name')
       .eq('branch_id', branchId)
       .order('paid_at', { ascending: false })
-      .limit(25)
+      .limit(200)
+    const cutoff = getCutoff(timeRange)
+    if (cutoff) q = q.gte('paid_at', cutoff)
+    const { data } = await q
     setTxns(data || [])
     setLoading(false)
   }
 
   useEffect(() => {
-  if (!branchId) return
-
-  load() // initial load with spinner
-
-  // Subscribe: fires within ~1 second of any new payment for this branch
-  const channel = supabase
-    .channel(`mpesa-txns-${branchId}`)
-    .on(
-      'postgres_changes',
-      {
-        event:  'INSERT',
-        schema: 'public',
-        table:  'mpesa_transactions',
+    if (!branchId) return
+    load()
+    // Live subscription — new payments appear within ~1 second
+    const channel = supabase
+      .channel(`mpesa-txns-${branchId}-${timeRange}`)
+      .on('postgres_changes', {
+        event: 'INSERT', schema: 'public', table: 'mpesa_transactions',
         filter: `branch_id=eq.${branchId}`,
-      },
-      payload => {
-        // Prepend the new row instantly — no re-fetch needed
-        setTxns(prev => [payload.new, ...prev].slice(0, 25))
-      }
-    )
-    .subscribe()
+      }, payload => {
+        setTxns(prev => [payload.new, ...prev].slice(0, 200))
+      })
+      .subscribe()
+    return () => { supabase.removeChannel(channel) }
+  }, [branchId, refreshKey, timeRange])
 
-  return () => { supabase.removeChannel(channel) }
-}, [branchId, refreshKey])
+  // Client-side search across reference and customer name
+  const displayTxns = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return txns
+    return txns.filter(tx =>
+      tx.receipt_number?.toLowerCase().includes(q) ||
+      tx.customer_name?.toLowerCase().includes(q)
+    )
+  }, [txns, search])
 
   function sourceLabel(src) {
-    if (src === 'stk')        return { label: 'STK',       cls: 'bg-brand-light text-brand' }
-    if (src === 'iandm')      return { label: 'I&M Bank',  cls: 'bg-purple-50 text-purple-700' }
-    return                           { label: 'Paybill',   cls: 'bg-gray-100 text-gray-600' }
+    if (src === 'stk')   return { label: 'STK',      cls: 'bg-brand-light text-brand' }
+    if (src === 'iandm') return { label: 'I&M Bank', cls: 'bg-purple-50 text-purple-700' }
+    return                      { label: 'Paybill',  cls: 'bg-gray-100 text-gray-600' }
   }
 
   return (
     <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden flex flex-col">
-      <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
-        <h2 className="text-sm font-extrabold text-gray-800 uppercase tracking-wide">
-          Recent transactions
-        </h2>
+
+      {/* Table toolbar */}
+      <div className="flex items-center gap-3 px-4 py-3 border-b border-gray-100">
+        {/* Time range filter */}
+        <div className="relative">
+          <select
+            value={timeRange}
+            onChange={e => setTimeRange(e.target.value)}
+            className="appearance-none pl-3 pr-7 py-1.5 text-xs font-bold text-gray-700
+              border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2
+              focus:ring-brand cursor-pointer hover:border-gray-300 transition-colors">
+            {TIME_OPTIONS.map(o => (
+              <option key={o.value} value={o.value}>{o.label}</option>
+            ))}
+          </select>
+          <svg className="absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-gray-400 pointer-events-none"
+            fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+          </svg>
+        </div>
+
+        {/* Search */}
+        <div className="flex-1 relative">
+          <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none"
+            fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+              d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+          </svg>
+          <input
+            type="text"
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            placeholder="Search reference or name…"
+            className="w-full pl-8 pr-3 py-1.5 text-xs font-medium border border-gray-200
+              rounded-lg focus:outline-none focus:ring-2 focus:ring-brand hover:border-gray-300
+              transition-colors"
+          />
+          {search && (
+            <button onClick={() => setSearch('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+              <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          )}
+        </div>
+
+        {/* Refresh */}
         <button onClick={load} disabled={loading}
-          className="text-xs text-brand hover:text-brand-dark font-semibold
-            disabled:opacity-40 transition-colors">
+          className="text-xs text-brand hover:text-brand-dark font-semibold disabled:opacity-40 transition-colors whitespace-nowrap">
           {loading ? 'Loading…' : '↺ Refresh'}
         </button>
       </div>
 
+      {/* Table body */}
       {loading ? (
         <div className="flex justify-center py-16">
           <div className="animate-spin rounded-full h-7 w-7 border-b-2 border-brand" />
         </div>
-      ) : txns.length === 0 ? (
+      ) : displayTxns.length === 0 ? (
         <div className="text-center py-16">
-          <p className="text-sm text-gray-400 font-medium">No transactions yet.</p>
-          <p className="text-xs text-gray-300 mt-1">
-            Payments received will appear here within seconds.
+          <p className="text-sm text-gray-400 font-medium">
+            {search ? 'No transactions match your search.' : 'No transactions in this period.'}
           </p>
         </div>
       ) : (
@@ -371,21 +406,22 @@ function TransactionTable({ branchId, refreshKey }) {
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-gray-50 border-b border-gray-100">
-                <th className="px-5 py-3 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Time</th>
-                <th className="px-5 py-3 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Reference</th>
-                <th className="px-5 py-3 text-right text-xs font-extrabold text-gray-500 uppercase tracking-wider">Amount</th>
-                <th className="px-5 py-3 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Via</th>
+                <th className="px-4 py-3 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Time</th>
+                <th className="px-4 py-3 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Reference</th>
+                <th className="px-4 py-3 text-right text-xs font-extrabold text-gray-500 uppercase tracking-wider">Amount</th>
+                <th className="px-4 py-3 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Name</th>
+                <th className="px-4 py-3 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Via</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-50">
-              {txns.map(tx => {
+              {displayTxns.map(tx => {
                 const src = sourceLabel(tx.source)
                 return (
                   <tr key={tx.id} className="hover:bg-gray-50 transition-colors">
-                    <td className="px-5 py-3 text-xs text-gray-500 font-medium whitespace-nowrap">
+                    <td className="px-4 py-3 text-xs text-gray-500 font-medium whitespace-nowrap">
                       {fmtTime(tx.paid_at)}
                     </td>
-                    <td className="px-5 py-3">
+                    <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-xs font-bold text-gray-800 tracking-wide whitespace-nowrap">
                           {tx.receipt_number}
@@ -393,12 +429,14 @@ function TransactionTable({ branchId, refreshKey }) {
                         <CopyButton text={tx.receipt_number} />
                       </div>
                     </td>
-                    <td className="px-5 py-3 text-right font-bold text-gray-800 whitespace-nowrap">
+                    <td className="px-4 py-3 text-right font-bold text-gray-800 whitespace-nowrap">
                       {fmtKES(tx.amount)}
                     </td>
-                    <td className="px-5 py-3">
-                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full
-                        text-[10px] font-bold ${src.cls}`}>
+                    <td className="px-4 py-3 text-xs font-medium text-gray-700 whitespace-nowrap">
+                      {tx.customer_name || <span className="text-gray-300">—</span>}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${src.cls}`}>
                         {src.label}
                       </span>
                     </td>
@@ -407,6 +445,11 @@ function TransactionTable({ branchId, refreshKey }) {
               })}
             </tbody>
           </table>
+          {displayTxns.length >= 200 && !search && (
+            <p className="text-center text-xs text-gray-400 py-3 border-t border-gray-100">
+              Showing latest 200 — use the time filter or search to narrow down.
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -418,7 +461,7 @@ export default function MpesaPage() {
   const { profile, user } = useAuth()
   const [mpesaIssuesOpen, setMpesaIssuesOpen] = useState(false)
 
-  // Facility data (lifted here so both form + table can use it)
+  // Facility
   const [facility, setFacility] = useState(null)
   const [facLoad,  setFacLoad]  = useState(true)
 
@@ -433,13 +476,14 @@ export default function MpesaPage() {
   }, [profile?.pharmacy_location])
 
   // STK flow
-  const [phase,          setPhase]          = useState('idle')
-  const [attemptId,      setAttemptId]      = useState(null)
-  const [stkPhone,       setStkPhone]       = useState('')
-  const [stkAmount,      setStkAmount]      = useState(null)
-  const [errorMsg,       setErrorMsg]       = useState('')
-  const [receiptNumber,  setReceiptNumber]  = useState(null)
-  const [txRefreshKey,   setTxRefreshKey]   = useState(0)  // increment → table reloads
+  const [phase,         setPhase]         = useState('idle')
+  const [attemptId,     setAttemptId]     = useState(null)
+  const [stkPhone,      setStkPhone]      = useState('')
+  const [stkAmount,     setStkAmount]     = useState(null)
+  const [errorMsg,      setErrorMsg]      = useState('')
+  const [receiptNumber, setReceiptNumber] = useState(null)
+  const [customerName,  setCustomerName]  = useState(null)
+  const [txRefreshKey,  setTxRefreshKey]  = useState(0)
 
   // Poll status every 5 s while pending
   useEffect(() => {
@@ -464,16 +508,26 @@ export default function MpesaPage() {
     return () => clearInterval(interval)
   }, [phase, attemptId])
 
+  // Fetch customer name from mpesa_transactions once we have the receipt
+  // (name comes from C2B — not always present for STK payments)
+  useEffect(() => {
+    if (phase !== 'success' || !receiptNumber) return
+    supabase
+      .from('mpesa_transactions')
+      .select('customer_name')
+      .eq('receipt_number', receiptNumber)
+      .single()
+      .then(({ data }) => setCustomerName(data?.customer_name ?? null))
+  }, [phase, receiptNumber])
+
   function handlePending({ attemptId, phone, amount }) {
     setAttemptId(attemptId); setStkPhone(phone); setStkAmount(amount)
     setPhase('pending')
   }
-  function handleRetry() {
-    setAttemptId(null); setErrorMsg(''); setPhase('idle')
-  }
+  function handleRetry() { setAttemptId(null); setErrorMsg(''); setPhase('idle') }
   function handleReset() {
     setAttemptId(null); setStkPhone(''); setStkAmount(null)
-    setErrorMsg(''); setReceiptNumber(null); setPhase('idle')
+    setErrorMsg(''); setReceiptNumber(null); setCustomerName(null); setPhase('idle')
   }
 
   return (
@@ -487,8 +541,7 @@ export default function MpesaPage() {
         </div>
         <button onClick={() => setMpesaIssuesOpen(true)}
           className="inline-flex items-center gap-1.5 bg-white hover:bg-gray-50 text-gray-600
-            text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors border border-gray-200
-            hover:border-gray-300">
+            text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors border border-gray-200 hover:border-gray-300">
           <svg className="w-3.5 h-3.5 text-green-700" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
               d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
@@ -498,7 +551,7 @@ export default function MpesaPage() {
       </div>
 
       {/* Two-column layout: STK form | Transaction table */}
-      <div className="grid grid-cols-1 lg:grid-cols-[340px_1fr] gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-6 items-start">
 
         {/* Left: STK Push section */}
         <div>
@@ -507,45 +560,25 @@ export default function MpesaPage() {
               <div className="animate-spin rounded-full h-7 w-7 border-b-2 border-brand" />
             </div>
           ) : phase === 'idle' ? (
-            <StkForm
-              facility={facility}
-              userId={user?.id}
-              initialPhone={stkPhone}
-              initialAmount={stkAmount}
-              onPending={handlePending}
-            />
+            <StkForm facility={facility} userId={user?.id}
+              initialPhone={stkPhone} initialAmount={stkAmount} onPending={handlePending} />
           ) : phase === 'pending' ? (
             <PendingCard phone={stkPhone} amount={stkAmount} onCancel={handleReset} />
           ) : phase === 'success' ? (
-            <SuccessCard
-              phone={stkPhone}
-              amount={stkAmount}
-              receiptNumber={receiptNumber}
-              onReset={handleReset}
-            />
+            <SuccessCard phone={stkPhone} amount={stkAmount}
+              receiptNumber={receiptNumber} customerName={customerName} onReset={handleReset} />
           ) : (
-            <FailedCard
-              phone={stkPhone}
-              amount={stkAmount}
-              message={errorMsg}
-              timedOut={phase === 'timeout'}
-              onRetry={handleRetry}
-              onReset={handleReset}
-            />
+            <FailedCard phone={stkPhone} amount={stkAmount}
+              message={errorMsg} timedOut={phase === 'timeout'} onRetry={handleRetry} onReset={handleReset} />
           )}
         </div>
 
-        {/* Right: Transaction table */}
+        {/* Right: live transaction table */}
         <TransactionTable branchId={facility?.id} refreshKey={txRefreshKey} />
       </div>
 
-      {/* M-Pesa Issue modal */}
       {mpesaIssuesOpen && profile && (
-        <MpesaIssuesModal
-          profile={profile}
-          userEmail={user?.email}
-          onClose={() => setMpesaIssuesOpen(false)}
-        />
+        <MpesaIssuesModal profile={profile} userEmail={user?.email} onClose={() => setMpesaIssuesOpen(false)} />
       )}
     </div>
   )

@@ -30,7 +30,6 @@ export default function Sidebar({ collapsed, onToggle }) {
 
   const linkBase = `group flex items-center rounded-xl text-sm font-semibold transition-colors
     ${collapsed ? 'justify-center px-0 py-3' : 'gap-3 px-3 py-2.5'}`
-
   const linkActive   = 'bg-brand-light text-brand'
   const linkInactive = 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
 
@@ -54,37 +53,44 @@ export default function Sidebar({ collapsed, onToggle }) {
         </NavLink>
       </div>
 
-      {/* Nav */}
-      <nav className={`flex-1 py-4 space-y-1 ${collapsed ? 'px-1.5' : 'px-3'}`}>
-        <NavLink to={ordersPath}
-          title={collapsed ? 'Orders' : undefined}
+      {/* Navigation */}
+      <nav className={`pt-4 pb-2 space-y-1 ${collapsed ? 'px-1.5' : 'px-3'}`}>
+        <NavLink to={ordersPath} title={collapsed ? 'Orders' : undefined}
           className={`${linkBase} ${ordersMatch ? linkActive : linkInactive}`}>
           <OrdersIcon active={ordersMatch} />
           {!collapsed && 'Orders'}
         </NavLink>
 
-        <NavLink to="/mpesa"
-          title={collapsed ? 'M-Pesa' : undefined}
+        <NavLink to="/mpesa" title={collapsed ? 'M-Pesa' : undefined}
           className={`${linkBase} ${mpesaMatch ? linkActive : linkInactive}`}>
           <MpesaIcon active={mpesaMatch} />
           {!collapsed && 'M-Pesa'}
         </NavLink>
       </nav>
 
-      {/* Collapse toggle */}
-      <div className="border-t border-gray-100 p-2">
-        <button onClick={onToggle}
+      {/* Collapse toggle — sits directly below the nav items so it's always visible */}
+      <div className={`pb-4 ${collapsed ? 'px-1.5' : 'px-3'}`}>
+        <button
+          onClick={onToggle}
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          className="w-full flex items-center justify-center py-2 rounded-xl text-gray-400
-            hover:bg-gray-50 hover:text-gray-600 transition-colors">
-          {/* Double-chevron left; rotated 180° when collapsed to point right */}
-          <svg className={`w-4 h-4 transition-transform duration-200 ${collapsed ? 'rotate-180' : ''}`}
+          className={`flex items-center rounded-xl text-gray-400 hover:bg-gray-50
+            hover:text-gray-600 transition-colors w-full
+            ${collapsed ? 'justify-center py-2.5 px-0' : 'gap-2 px-3 py-2'}`}>
+          {/* Double-chevron: points left (collapse) in expanded mode, right (expand) in collapsed */}
+          <svg
+            className={`w-3.5 h-3.5 flex-shrink-0 transition-transform duration-200 ${collapsed ? 'rotate-180' : ''}`}
             fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
               d="M11 19l-7-7 7-7M18 19l-7-7 7-7" />
           </svg>
+          {!collapsed && (
+            <span className="text-[11px] font-semibold">Collapse</span>
+          )}
         </button>
       </div>
+
+      {/* Spacer — pushes nothing to the bottom; keeps the layout clean */}
+      <div className="flex-1" />
     </aside>
   )
 }
