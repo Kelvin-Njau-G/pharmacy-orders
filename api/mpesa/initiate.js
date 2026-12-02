@@ -1,13 +1,9 @@
 // api/mpesa/initiate.js
-// POST /api/mpesa/initiate
-// Triggers an STK Push to the customer's phone and writes a pending
-// attempt to mpesa_attempts. Returns { attempt_id, checkout_request_id }.
+// Uses dynamic import() for @supabase/supabase-js — works in both
+// CommonJS and ES module projects.
 
-'use strict'
-
-const { createClient } = require('@supabase/supabase-js')
-
-function getSupabase() {
+async function getSupabase() {
+  const { createClient } = await import('@supabase/supabase-js')
   const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY
   if (!url || !key) throw new Error('Supabase env vars not configured')
@@ -39,15 +35,13 @@ function mkTimestamp() {
 }
 
 function formatPhone(raw) {
-  // 07XXXXXXXX or +2547XXXXXXXX  →  2547XXXXXXXX
   return String(raw).trim().replace(/^\+/, '').replace(/^0/, '254')
 }
 
-module.exports = async function handler(req, res) {
+export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).end()
 
   const { phone, amount, branch_id, user_id, account_number } = req.body ?? {}
-
   if (!phone || !amount || !branch_id) {
     return res.status(400).json({ error: 'phone, amount and branch_id are required' })
   }
@@ -55,14 +49,11 @@ module.exports = async function handler(req, res) {
   const shortcode = process.env.MPESA_SHORTCODE_DEFAULT
   const passkey   = process.env.MPESA_PASSKEY
   if (!shortcode || !passkey) {
-    return res.status(500).json({ error: 'M-Pesa server config incomplete' })
+    return res.status(500).json({ error: 'M-Pesa env vars missing — check Vercel settings' })
   }
 
   const ts  = mkTimestamp()
   const pwd = Buffer.from(`${shortcode}${passkey}${ts}`).toString('base64')
-
-  // Build callback URL from the incoming request's host so it always points
-  // to the right environment (production or preview).
   const host     = req.headers.host
   const protocol = host?.startsWith('localhost') ? 'http' : 'https'
   const secret   = encodeURIComponent(process.env.MPESA_CALLBACK_SECRET || '')
@@ -89,15 +80,14 @@ module.exports = async function handler(req, res) {
     })
 
     const stk = await stkRes.json()
-
     if (stk.ResponseCode !== '0') {
-      const msg = stk.errorMessage || stk.ResponseDescription || 'STK Push request failed'
-      console.error('[mpesa/initiate] Daraja error:', stk)
-      return res.status(400).json({ error: msg })
+      console.error('[mpesa/initiate] Daraja error:', JSON.stringify(stk))
+      return res.status(400).json({
+        error: stk.errorMessage || stk.ResponseDescription || 'STK Push request failed',
+      })
     }
 
-    // Write the pending attempt
-    const supabase = getSupabase()
+    const supabase = await getSupabase()
     const { data: attempt, error: dbErr } = await supabase
       .from('mpesa_attempts')
       .insert({
