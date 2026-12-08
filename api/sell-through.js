@@ -4,23 +4,14 @@ export default async function handler(req, res) {
   if (!facility) return res.status(400).json({ error: 'facility is required' })
 
   try {
-    // Metabase auth
-    const authRes = await fetch(`${process.env.METABASE_URL}/api/session`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: process.env.METABASE_EMAIL, password: process.env.METABASE_PASSWORD }),
-    })
-    if (!authRes.ok) throw new Error(`Metabase auth failed: ${authRes.status}`)
-    const { id: token } = await authRes.json()
-
     // Use card query directly — simpler and guaranteed to work
     // Filter by facility client-side to avoid MBQL column name guessing
-    const queryRes = await fetch(`${process.env.METABASE_URL}/api/card/2799/query`, {
+    const queryRes = await fetch(`${process.env.METABASE_URL}/api/card/177/query`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Metabase-Session': token },
+      headers: { 'Content-Type': 'application/json', 'x-api-key': process.env.METABASE_API_KEY },
       body: JSON.stringify({}),
     })
-    if (!queryRes.ok) throw new Error(`Q2799 query failed: ${queryRes.status}`)
+    if (!queryRes.ok) throw new Error(`Q177 query failed: ${queryRes.status}`)
     const data = await queryRes.json()
 
     // Parse cols+rows — store ALL column name variants as keys
