@@ -3,29 +3,21 @@
 // GET /api/validation?facility=...&debug=true
 
 const METABASE_URL   = process.env.METABASE_URL
-const METABASE_EMAIL = process.env.METABASE_EMAIL
-const METABASE_PASS  = process.env.METABASE_PASSWORD
+const METABASE_API_KEY = process.env.METABASE_API_KEY
 
-const QID_INVENTORY    = 2501  // Pharmacy Inventory  → HMIS stock
-const QID_DEMAND       = 2689  // Demand Planning     → ABC class, total demand
-const QID_SALES        = 2799  // Sales since restock → sales qty, last restock date
-const QID_MISSED_SALES = 2692  // Missed sales (last 30 days) → missed events per SKU
-const QID_CLASS_D      = 3203  // Class D (non-moving) stock  → available qty per batch
+const QID_INVENTORY    = 108   // Pharmacy Inventory  → HMIS stock (was 2501 on old instance)
+const QID_DEMAND       = 233   // Demand Planning     → ABC class, total demand (was 2689)
+const QID_SALES        = 177   // Sales since restock → sales qty, last restock date (was 2799)
+const QID_MISSED_SALES = 159   // Missed sales (last 30 days) → missed events per SKU (was 2692)
+const QID_CLASS_D      = 142   // Class D (non-moving) stock  → available qty per batch (was 3203)
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
-async function getToken() {
-  const r = await fetch(`${METABASE_URL}/api/session`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: METABASE_EMAIL, password: METABASE_PASS }),
-  })
-  if (!r.ok) throw new Error(`Metabase auth failed: ${r.status}`)
-  return (await r.json()).id
-}
+async function getToken() { return METABASE_API_KEY }
 
 // ── Get database ID (one call, shared by all questions) ───────────────────────
 async function getDbId(cardId, token) {
   const r = await fetch(`${METABASE_URL}/api/card/${cardId}`, {
-    headers: { 'X-Metabase-Session': token },
+    headers: { 'x-api-key': token },
   })
   if (!r.ok) throw new Error(`Card ${cardId} meta failed: ${r.status}`)
   return (await r.json()).database_id
@@ -34,7 +26,7 @@ async function getDbId(cardId, token) {
 // ── Facility-filtered dataset query (inventory, sales, missed sales, class D) ─
 async function runFiltered(cardId, dbId, token, facilityName) {
   const r = await fetch(`${METABASE_URL}/api/dataset`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Metabase-Session': token },
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': token },
     body: JSON.stringify({
       database: dbId, type: 'query',
       query: {
@@ -50,12 +42,12 @@ async function runFiltered(cardId, dbId, token, facilityName) {
 }
 
 // ── Demand planning — also filters total_demand > 0 to stay under row limits ──
-// Q2689 returns ALL ~5,400 SKUs per facility (including 0-demand rows), which
+// Q233 (old 2689) returns ALL ~5,400 SKUs per facility (including 0-demand rows), which
 // hits the 2,000-row API cap. Filtering to sum_3 > 0 shrinks this to ~300–500.
 // Missing products get 0-default treatment in calculateMaxQty.
 async function runDemandFiltered(cardId, dbId, token, facilityName) {
   const r = await fetch(`${METABASE_URL}/api/dataset`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Metabase-Session': token },
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': token },
     body: JSON.stringify({
       database: dbId, type: 'query',
       query: {
@@ -79,7 +71,7 @@ async function runDemandFiltered(cardId, dbId, token, facilityName) {
 async function runRaw(cardId, token) {
   const r = await fetch(`${METABASE_URL}/api/card/${cardId}/query`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Metabase-Session': token },
+    headers: { 'Content-Type': 'application/json', 'x-api-key': token },
     body: JSON.stringify({}),
   })
   if (!r.ok) throw new Error(`Card ${cardId} raw query failed: ${r.status}`)
@@ -130,8 +122,8 @@ export default async function handler(req, res) {
 
   const { facility, debug } = req.query
   if (!facility) return res.status(400).json({ error: 'facility param required' })
-  if (!METABASE_URL || !METABASE_EMAIL || !METABASE_PASS)
-    return res.status(503).json({ error: 'Metabase credentials not configured in Vercel environment variables.' })
+  if (!METABASE_URL || !METABASE_API_KEY)
+    return res.status(503).json({ error: 'METABASE_URL or METABASE_API_KEY not configured in Vercel environment variables.' })
 
   try {
     const token = await getToken()
