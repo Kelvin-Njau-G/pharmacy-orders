@@ -293,7 +293,6 @@ export default function Dashboard() {
         <SellThroughAccountability facilityName={profile.pharmacy_location} />
       )}
 
-    </div>
       {/* Missed Sale Modal */}
       {missedSaleOpen && profile && (
         <MissedSaleModal profile={profile} onClose={() => setMissedSaleOpen(false)} />
