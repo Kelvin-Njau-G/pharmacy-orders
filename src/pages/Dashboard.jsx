@@ -7,6 +7,7 @@ import PricingFeedbackModal from '../components/PricingFeedbackModal'
 import CreditNoteModal from '../components/CreditNoteModal'
 import { fetchSellThrough, computeMetrics } from '../lib/sellThrough'
 import StatusBadge from '../components/StatusBadge'
+import SellThroughAccountability from '../components/SellThroughAccountability'
 
 function fmt(amount) {
   return new Intl.NumberFormat('en-KE', {
@@ -68,6 +69,7 @@ export default function Dashboard() {
   const [pricingFeedbackOpen, setPricingFeedbackOpen] = useState(false)
   const [creditNoteOpen, setCreditNoteOpen] = useState(false)
   const [facilityHasActiveSup, setFacilityHasActiveSup] = useState(false)
+  const [dashTab, setDashTab] = useState('orders')   // 'orders' | 'sellthrough'
 
   useEffect(() => {
     if (!authLoading && isAdmin) navigate('/admin', { replace: true })
@@ -123,11 +125,16 @@ export default function Dashboard() {
 
   return (
     <div className="max-w-5xl mx-auto px-6 py-8">
-        <div className="flex items-start justify-between mb-6">
-          <div>
-            <h1 className="text-xl font-extrabold text-gray-900">Facility orders</h1>
-            <p className="text-sm text-gray-400 mt-0.5 font-medium">{profile?.pharmacy_location}</p>
-          </div>
+
+      {/* Page header */}
+      <div className="flex items-start justify-between mb-5">
+        <div>
+          <h1 className="text-xl font-extrabold text-gray-900">Facility orders</h1>
+          <p className="text-sm text-gray-400 mt-0.5 font-medium">{profile?.pharmacy_location}</p>
+        </div>
+
+        {/* Action buttons — only shown on the Orders tab */}
+        {dashTab === 'orders' && (
           <div className="flex flex-col items-end gap-2">
             {/* Row 1 — primary order actions */}
             <div className="flex items-center gap-3">
@@ -138,8 +145,6 @@ export default function Dashboard() {
                   Continue supplementary order →
                 </Link>
               )}
-
-              {/* Emergency Order — always enabled */}
               <button
                 onClick={() => newOrder('Emergency Order')}
                 className="inline-flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white
@@ -150,8 +155,6 @@ export default function Dashboard() {
                 </svg>
                 Emergency Order
               </button>
-
-              {/* Supplementary Order — disabled when one is already active */}
               <button
                 onClick={() => newOrder('Supplementary Order')}
                 disabled={!canCreateSupplementary}
@@ -169,117 +172,128 @@ export default function Dashboard() {
               </button>
             </div>
 
-            {/* Row 2 — secondary feedback actions (outlined) */}
+            {/* Row 2 — secondary feedback actions */}
             <div className="flex items-center gap-2">
-              {/* Missed Sale */}
-              <button
-                onClick={() => setMissedSaleOpen(true)}
+              <button onClick={() => setMissedSaleOpen(true)}
                 className="inline-flex items-center gap-1.5 bg-white hover:bg-gray-50 text-gray-600
-                  text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors border border-gray-200
-                  hover:border-gray-300"
-              >
+                  text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors border border-gray-200 hover:border-gray-300">
                 <svg className="w-3.5 h-3.5 text-amber-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
                     d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
                 </svg>
                 Missed Sale
               </button>
-
-              {/* Pricing Feedback */}
-              <button
-                onClick={() => setPricingFeedbackOpen(true)}
+              <button onClick={() => setPricingFeedbackOpen(true)}
                 className="inline-flex items-center gap-1.5 bg-white hover:bg-gray-50 text-gray-600
-                  text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors border border-gray-200
-                  hover:border-gray-300"
-              >
+                  text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors border border-gray-200 hover:border-gray-300">
                 <svg className="w-3.5 h-3.5 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
                     d="M7 8h10M7 12h4m1 8l-4-4H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-3l-4 4z" />
                 </svg>
                 Pricing Feedback
               </button>
-
-              {/* Credit Note — staff only */}
-              <button
-                onClick={() => setCreditNoteOpen(true)}
+              <button onClick={() => setCreditNoteOpen(true)}
                 className="inline-flex items-center gap-1.5 bg-white hover:bg-gray-50 text-gray-600
-                  text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors border border-gray-200
-                  hover:border-gray-300"
-              >
+                  text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors border border-gray-200 hover:border-gray-300">
                 <svg className="w-3.5 h-3.5 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
                     d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z" />
                 </svg>
                 Credit Note
               </button>
-
             </div>
           </div>
+        )}
+      </div>
+
+      {/* Page-level tab bar */}
+      <div className="border-b border-gray-200 mb-6">
+        <div className="flex">
+          {[['orders', 'Orders'], ['sellthrough', 'Sell-through']].map(([id, label]) => (
+            <button key={id} onClick={() => setDashTab(id)}
+              className={`px-5 py-3 text-sm font-bold border-b-2 -mb-px transition-colors focus:outline-none whitespace-nowrap
+                ${dashTab === id ? 'border-brand text-brand' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
+              {label}
+            </button>
+          ))}
         </div>
+      </div>
 
-        {!canCreateSupplementary && (
-          <div className="mb-5 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-sm text-amber-700 font-medium">
-            You have an active supplementary order in progress. It must be <strong>processed</strong> by the admin before you can create a new one. Emergency orders can still be created at any time.
-          </div>
-        )}
+      {/* Orders tab */}
+      {dashTab === 'orders' && (
+        <>
+          {!canCreateSupplementary && (
+            <div className="mb-5 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-sm text-amber-700 font-medium">
+              You have an active supplementary order in progress. It must be <strong>processed</strong> by the admin before you can create a new one. Emergency orders can still be created at any time.
+            </div>
+          )}
 
-        {loading ? (
-          <div className="flex items-center justify-center py-20">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-brand" />
-          </div>
-        ) : orders.length === 0 ? (
-          <div className="text-center py-20 bg-white rounded-2xl border border-gray-200">
-            <svg className="w-10 h-10 text-gray-300 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
-                d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-            </svg>
-            <p className="text-gray-500 text-sm font-bold">No orders yet</p>
-            <p className="text-gray-400 text-xs mt-1">Create your first order to get started.</p>
-          </div>
-        ) : (
-          <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-gray-100 bg-gray-50">
-                  <th className="px-5 py-3.5 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Order no.</th>
-                  <th className="px-5 py-3.5 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Type</th>
-                  <th className="px-5 py-3.5 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Created</th>
-                  <th className="px-5 py-3.5 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Submitted</th>
-                  <th className="px-5 py-3.5 text-right text-xs font-extrabold text-gray-500 uppercase tracking-wider">Total value</th>
-                  <th className="px-5 py-3.5 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Status</th>
-                  <th className="px-5 py-3.5 w-16"></th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-50">
-                {orders.map((o, idx) => (
-                  <Fragment key={o.id}>
-                  {idx > 0 && (
-                    <tr aria-hidden="true">
-                      <td colSpan={7} className="p-0 border-t-2 border-gray-200" />
-                    </tr>
-                  )}
-                  <tr className="hover:bg-gray-50 transition-colors">
-                    <td className="px-5 py-4 font-mono font-bold text-gray-700">
-                      #{String(o.order_number).padStart(4, '0')}
-                    </td>
-                    <td className="px-5 py-4 text-gray-600 font-medium">{o.order_type}</td>
-                    <td className="px-5 py-4 text-gray-500">{fmtDate(o.created_at)}</td>
-                    <td className="px-5 py-4 text-gray-500">{fmtDate(o.submitted_at)}</td>
-                    <td className="px-5 py-4 text-right font-bold text-gray-800">{fmt(o.total_value)}</td>
-                    <td className="px-5 py-4"><StatusBadge status={o.status} /></td>
-                    <td className="px-5 py-4 text-right">
-                      <Link to={`/orders/${o.id}`} className="text-xs text-brand hover:text-brand-dark font-bold">
-                        View →
-                      </Link>
-                    </td>
+          {loading ? (
+            <div className="flex items-center justify-center py-20">
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-brand" />
+            </div>
+          ) : orders.length === 0 ? (
+            <div className="text-center py-20 bg-white rounded-2xl border border-gray-200">
+              <svg className="w-10 h-10 text-gray-300 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5}
+                  d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+              </svg>
+              <p className="text-gray-500 text-sm font-bold">No orders yet</p>
+              <p className="text-gray-400 text-xs mt-1">Create your first order to get started.</p>
+            </div>
+          ) : (
+            <div className="bg-white rounded-2xl border border-gray-200 overflow-hidden">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-gray-100 bg-gray-50">
+                    <th className="px-5 py-3.5 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Order no.</th>
+                    <th className="px-5 py-3.5 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Type</th>
+                    <th className="px-5 py-3.5 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Created</th>
+                    <th className="px-5 py-3.5 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Submitted</th>
+                    <th className="px-5 py-3.5 text-right text-xs font-extrabold text-gray-500 uppercase tracking-wider">Total value</th>
+                    <th className="px-5 py-3.5 text-left text-xs font-extrabold text-gray-500 uppercase tracking-wider">Status</th>
+                    <th className="px-5 py-3.5 w-16"></th>
                   </tr>
-                  <SellThroughRow order={o} stData={stData} />
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </thead>
+                <tbody className="divide-y divide-gray-50">
+                  {orders.map((o, idx) => (
+                    <Fragment key={o.id}>
+                    {idx > 0 && (
+                      <tr aria-hidden="true">
+                        <td colSpan={7} className="p-0 border-t-2 border-gray-200" />
+                      </tr>
+                    )}
+                    <tr className="hover:bg-gray-50 transition-colors">
+                      <td className="px-5 py-4 font-mono font-bold text-gray-700">
+                        #{String(o.order_number).padStart(4, '0')}
+                      </td>
+                      <td className="px-5 py-4 text-gray-600 font-medium">{o.order_type}</td>
+                      <td className="px-5 py-4 text-gray-500">{fmtDate(o.created_at)}</td>
+                      <td className="px-5 py-4 text-gray-500">{fmtDate(o.submitted_at)}</td>
+                      <td className="px-5 py-4 text-right font-bold text-gray-800">{fmt(o.total_value)}</td>
+                      <td className="px-5 py-4"><StatusBadge status={o.status} /></td>
+                      <td className="px-5 py-4 text-right">
+                        <Link to={`/orders/${o.id}`} className="text-xs text-brand hover:text-brand-dark font-bold">
+                          View →
+                        </Link>
+                      </td>
+                    </tr>
+                    <SellThroughRow order={o} stData={stData} />
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Sell-through tab */}
+      {dashTab === 'sellthrough' && profile?.pharmacy_location && (
+        <SellThroughAccountability facilityName={profile.pharmacy_location} />
+      )}
+
+    </div>
       {/* Missed Sale Modal */}
       {missedSaleOpen && profile && (
         <MissedSaleModal profile={profile} onClose={() => setMissedSaleOpen(false)} />
