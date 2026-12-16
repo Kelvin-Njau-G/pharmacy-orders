@@ -33,6 +33,64 @@ function getCutoff(range) {
   return null  // 'all'
 }
 
+// ── Date-range helpers ────────────────────────────────────────────────────────
+// Value format for <input type="datetime-local">: "YYYY-MM-DDTHH:MM" in local time
+function toLocalInput(d) {
+  const p = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
+}
+function startOfToday() { const d = new Date(); d.setHours(0, 0, 0, 0); return d }
+
+// Returns { from, to } as ISO strings (either may be null) for the active filter
+function getRange(timeRange, custom) {
+  if (timeRange === 'custom') {
+    return {
+      from: custom.from ? new Date(custom.from).toISOString() : null,
+      to:   custom.to   ? new Date(custom.to).toISOString()   : null,
+    }
+  }
+  return { from: getCutoff(timeRange), to: null }
+}
+
+// ── CSV export ────────────────────────────────────────────────────────────────
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
+function csvDate(ts) {
+  const d = new Date(ts)
+  return `${String(d.getDate()).padStart(2, '0')}-${MONTHS[d.getMonth()]}-${d.getFullYear()}`
+}
+function csvTime(ts) {
+  const d = new Date(ts)
+  const p = n => String(n).padStart(2, '0')
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+function sourceText(src) {
+  if (src === 'stk')   return 'STK'
+  if (src === 'iandm') return 'I&M Bank'
+  return 'Paybill'
+}
+function downloadTxnCsv(rows, fileName) {
+  const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`
+  const headers = ['Date', 'Time', 'Reference', 'Amount (KES)', 'Name', 'Via']
+  const body = rows.map(tx => [
+    csvDate(tx.paid_at), csvTime(tx.paid_at), tx.receipt_number,
+    Number(tx.amount) || 0, tx.customer_name || '', sourceText(tx.source),
+  ].map(esc).join(','))
+  const total = rows.reduce((s, tx) => s + (Number(tx.amount) || 0), 0)
+  const footer = ['', '', 'Total', total, `${rows.length} transactions`, ''].map(esc).join(',')
+  const csv  = [headers.map(esc).join(','), ...body, footer].join('\n')
+  const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' })
+  const url  = URL.createObjectURL(blob)
+  const a    = Object.assign(document.createElement('a'), { href: url, download: fileName })
+  document.body.appendChild(a); a.click(); document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+}
+function fileStamp(iso) {
+  if (!iso) return 'start'
+  const d = new Date(iso)
+  const p = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`
+}
+
 // ── Copy button ───────────────────────────────────────────────────────────────
 function CopyButton({ text, className = '' }) {
   const [copied, setCopied] = useState(false)
@@ -278,26 +336,41 @@ const TIME_OPTIONS = [
   { value: 'today', label: 'Today'        },
   { value: '7days', label: 'Past 7 days'  },
   { value: 'all',   label: 'All time'     },
+  { value: 'custom', label: 'Custom range…' },
 ]
 
-function TransactionTable({ branchId, refreshKey }) {
+const DISPLAY_LIMIT = 1000   // rows shown on screen; CSV fetches everything in range
+const PAGE_SIZE     = 1000   // Supabase returns at most 1000 rows per request
+
+function TransactionTable({ branchId, facilityName, refreshKey }) {
   const [txns,      setTxns]      = useState([])
   const [loading,   setLoading]   = useState(true)
   const [timeRange, setTimeRange] = useState('60min')
   const [search,    setSearch]    = useState('')
+  const [exporting, setExporting] = useState(false)
 
-  async function load() {
-    if (!branchId) return
-    setLoading(true)
+  // Custom range: draft (what's typed) vs applied (what the table uses)
+  const [draft,   setDraft]   = useState(() => ({ from: toLocalInput(startOfToday()), to: toLocalInput(new Date()) }))
+  const [applied, setApplied] = useState(draft)
+  const [rangeErr, setRangeErr] = useState('')
+
+  const range = getRange(timeRange, applied)
+
+  function baseQuery() {
     let q = supabase
       .from('mpesa_transactions')
       .select('id, receipt_number, amount, source, paid_at, customer_name')
       .eq('branch_id', branchId)
       .order('paid_at', { ascending: false })
-      .limit(200)
-    const cutoff = getCutoff(timeRange)
-    if (cutoff) q = q.gte('paid_at', cutoff)
-    const { data } = await q
+    if (range.from) q = q.gte('paid_at', range.from)
+    if (range.to)   q = q.lte('paid_at', range.to)
+    return q
+  }
+
+  async function load() {
+    if (!branchId) return
+    setLoading(true)
+    const { data } = await baseQuery().limit(DISPLAY_LIMIT)
     setTxns(data || [])
     setLoading(false)
   }
@@ -305,18 +378,61 @@ function TransactionTable({ branchId, refreshKey }) {
   useEffect(() => {
     if (!branchId) return
     load()
-    // Live subscription — new payments appear within ~1 second
+    // Live subscription — new payments appear within ~1 second,
+    // but only if they fall inside the selected range
     const channel = supabase
-      .channel(`mpesa-txns-${branchId}-${timeRange}`)
+      .channel(`mpesa-txns-${branchId}-${timeRange}-${applied.from}-${applied.to}`)
       .on('postgres_changes', {
         event: 'INSERT', schema: 'public', table: 'mpesa_transactions',
         filter: `branch_id=eq.${branchId}`,
       }, payload => {
-        setTxns(prev => [payload.new, ...prev].slice(0, 200))
+        const t = new Date(payload.new.paid_at).getTime()
+        if (range.from && t < new Date(range.from).getTime()) return
+        if (range.to   && t > new Date(range.to).getTime())   return
+        setTxns(prev => [payload.new, ...prev].slice(0, DISPLAY_LIMIT))
       })
       .subscribe()
     return () => { supabase.removeChannel(channel) }
-  }, [branchId, refreshKey, timeRange])
+  }, [branchId, refreshKey, timeRange, applied.from, applied.to])
+
+  function applyCustom() {
+    if (!draft.from || !draft.to) { setRangeErr('Choose both a start and an end.'); return }
+    if (new Date(draft.from) >= new Date(draft.to)) { setRangeErr('The start must be before the end.'); return }
+    setRangeErr('')
+    setApplied({ ...draft })
+  }
+
+  function setQuick(fromDate, toDate) {
+    const next = { from: toLocalInput(fromDate), to: toLocalInput(toDate) }
+    setDraft(next); setApplied(next); setRangeErr('')
+  }
+
+  // Fetch every row in the range (page by page), apply the search, download
+  async function exportCsv() {
+    if (!branchId) return
+    setExporting(true)
+    try {
+      let all = [], offset = 0
+      while (true) {
+        const { data, error } = await baseQuery().range(offset, offset + PAGE_SIZE - 1)
+        if (error) throw error
+        all = all.concat(data || [])
+        if (!data || data.length < PAGE_SIZE) break
+        offset += PAGE_SIZE
+      }
+      const q = search.trim().toLowerCase()
+      if (q) all = all.filter(tx =>
+        tx.receipt_number?.toLowerCase().includes(q) ||
+        tx.customer_name?.toLowerCase().includes(q))
+      const fac  = (facilityName || 'facility').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '')
+      const to   = range.to || new Date().toISOString()
+      downloadTxnCsv(all, `mpesa-${fac}-${fileStamp(range.from)}-to-${fileStamp(to)}.csv`)
+    } catch {
+      alert('Could not download the transactions. Please try again.')
+    } finally {
+      setExporting(false)
+    }
+  }
 
   // Client-side search across reference and customer name
   const displayTxns = useMemo(() => {
@@ -388,7 +504,71 @@ function TransactionTable({ branchId, refreshKey }) {
           className="text-xs text-brand hover:text-brand-dark font-semibold disabled:opacity-40 transition-colors whitespace-nowrap">
           {loading ? 'Loading…' : '↺ Refresh'}
         </button>
+
+        {/* Download CSV */}
+        <button onClick={exportCsv} disabled={exporting || loading || displayTxns.length === 0}
+          title="Download the transactions currently shown (time range + search)"
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold rounded-lg border
+            border-gray-200 bg-white text-gray-700 hover:bg-gray-50 hover:border-gray-300
+            disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap">
+          {exporting ? 'Preparing…' : '↓ CSV'}
+        </button>
       </div>
+
+      {/* Custom range picker */}
+      {timeRange === 'custom' && (
+        <div className="px-4 py-3 border-b border-gray-100 bg-gray-50 space-y-2.5">
+          {/* Quick picks */}
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              ['Today',      () => setQuick(startOfToday(), new Date())],
+              ['Yesterday',  () => { const s = startOfToday(); s.setDate(s.getDate() - 1); const e = startOfToday(); e.setMinutes(-1); setQuick(s, e) }],
+              ['Last 7 days', () => { const s = startOfToday(); s.setDate(s.getDate() - 6); setQuick(s, new Date()) }],
+              ['This month', () => { const s = startOfToday(); s.setDate(1); setQuick(s, new Date()) }],
+            ].map(([label, fn]) => (
+              <button key={label} type="button" onClick={fn}
+                className="px-2.5 py-1 text-xs font-bold rounded-full border border-gray-300 bg-white
+                  text-gray-600 hover:border-brand hover:text-brand transition-colors">
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {/* From / To */}
+          <div className="flex flex-wrap items-end gap-3">
+            <div>
+              <label className="block text-[10px] font-bold text-gray-500 mb-1 uppercase tracking-wide">From</label>
+              <input type="datetime-local" value={draft.from}
+                onChange={e => setDraft(d => ({ ...d, from: e.target.value }))}
+                className="px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs font-medium bg-white
+                  focus:outline-none focus:ring-2 focus:ring-brand" />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold text-gray-500 mb-1 uppercase tracking-wide">To</label>
+              <input type="datetime-local" value={draft.to}
+                onChange={e => setDraft(d => ({ ...d, to: e.target.value }))}
+                className="px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs font-medium bg-white
+                  focus:outline-none focus:ring-2 focus:ring-brand" />
+            </div>
+            <button onClick={applyCustom}
+              className="px-3.5 py-1.5 text-xs font-bold rounded-lg bg-brand hover:bg-brand-dark text-white transition-colors">
+              Apply
+            </button>
+          </div>
+          {rangeErr && <p className="text-xs font-medium text-red-600">{rangeErr}</p>}
+        </div>
+      )}
+
+      {/* Summary of what is shown */}
+      {!loading && displayTxns.length > 0 && (
+        <div className="px-4 py-2 border-b border-gray-100 text-xs text-gray-500 font-medium">
+          <span className="font-bold text-gray-700">{displayTxns.length}</span> transaction{displayTxns.length !== 1 ? 's' : ''} ·{' '}
+          <span className="font-bold text-gray-700">{fmtKES(displayTxns.reduce((s, t) => s + (Number(t.amount) || 0), 0))}</span>
+          {timeRange === 'custom' && (
+            <> · {fmtTime(range.from)} to {fmtTime(range.to)}</>
+          )}
+        </div>
+      )}
 
       {/* Table body */}
       {loading ? (
@@ -445,9 +625,9 @@ function TransactionTable({ branchId, refreshKey }) {
               })}
             </tbody>
           </table>
-          {displayTxns.length >= 200 && !search && (
+          {txns.length >= DISPLAY_LIMIT && (
             <p className="text-center text-xs text-gray-400 py-3 border-t border-gray-100">
-              Showing latest 200 — use the time filter or search to narrow down.
+              Showing the latest {DISPLAY_LIMIT} on screen. The CSV download includes every transaction in the range.
             </p>
           )}
         </div>
@@ -574,7 +754,7 @@ export default function MpesaPage() {
         </div>
 
         {/* Right: live transaction table */}
-        <TransactionTable branchId={facility?.id} refreshKey={txRefreshKey} />
+        <TransactionTable branchId={facility?.id} facilityName={facility?.name} refreshKey={txRefreshKey} />
       </div>
 
       {mpesaIssuesOpen && profile && (
