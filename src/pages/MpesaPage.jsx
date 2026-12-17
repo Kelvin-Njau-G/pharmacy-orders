@@ -257,7 +257,7 @@ function PendingCard({ phone, amount, onCancel }) {
 }
 
 // ── Success ───────────────────────────────────────────────────────────────────
-function SuccessCard({ phone, amount, receiptNumber, customerName, onReset }) {
+function SuccessCard({ phone, amount, receiptNumber, customerName, nameWaiting, onReset }) {
   return (
     <div className="bg-white rounded-2xl border border-gray-200 p-8 text-center">
       <div className="w-14 h-14 rounded-full bg-green-50 flex items-center justify-center mx-auto mb-4">
@@ -269,11 +269,20 @@ function SuccessCard({ phone, amount, receiptNumber, customerName, onReset }) {
 
       {/* Payment details */}
       <div className="bg-green-50 rounded-xl px-4 py-3 mb-3 text-left">
+        {/* Name first and largest — staff use it to confirm who paid */}
+        <p className="text-[10px] text-green-700 font-semibold uppercase tracking-wide">Paid by</p>
+        {customerName ? (
+          <p className="text-base font-extrabold text-gray-900 mb-1.5">{customerName}</p>
+        ) : nameWaiting ? (
+          <p className="text-sm font-medium text-gray-400 mb-1.5 flex items-center gap-2">
+            <span className="inline-block w-3 h-3 rounded-full border-2 border-green-600 border-t-transparent animate-spin" />
+            Getting name from M-Pesa…
+          </p>
+        ) : (
+          <p className="text-sm font-medium text-gray-400 mb-1.5">Name not received — check the table shortly</p>
+        )}
         <p className="text-xs text-green-700 font-medium">Phone: <span className="font-bold">{displayPhone(phone)}</span></p>
         <p className="text-xs text-green-700 font-medium mt-0.5">Amount: <span className="font-bold">{fmtKES(amount)}</span></p>
-        {customerName && (
-          <p className="text-xs text-green-700 font-medium mt-0.5">Name: <span className="font-bold">{customerName}</span></p>
-        )}
       </div>
 
       {/* Reference + copy */}
@@ -390,6 +399,14 @@ function TransactionTable({ branchId, facilityName, refreshKey }) {
         if (range.from && t < new Date(range.from).getTime()) return
         if (range.to   && t > new Date(range.to).getTime())   return
         setTxns(prev => [payload.new, ...prev].slice(0, DISPLAY_LIMIT))
+      })
+      // A row is updated when the paybill notification fills in the
+      // payer's name on an STK payment — refresh that row in place
+      .on('postgres_changes', {
+        event: 'UPDATE', schema: 'public', table: 'mpesa_transactions',
+        filter: `branch_id=eq.${branchId}`,
+      }, payload => {
+        setTxns(prev => prev.map(tx => tx.id === payload.new.id ? { ...tx, ...payload.new } : tx))
       })
       .subscribe()
     return () => { supabase.removeChannel(channel) }
@@ -688,16 +705,42 @@ export default function MpesaPage() {
     return () => clearInterval(interval)
   }, [phase, attemptId])
 
-  // Fetch customer name from mpesa_transactions once we have the receipt
-  // (name comes from C2B — not always present for STK payments)
+  // Get the payer's name for the success card.
+  // STK results carry no name; it arrives a few seconds later with the
+  // paybill notification, which fills it into the same row. So: read it
+  // now, then listen for that row to change, and give up after 2 minutes.
+  const [nameWaiting, setNameWaiting] = useState(false)
   useEffect(() => {
     if (phase !== 'success' || !receiptNumber) return
+    let done = false
+    const finish = name => { if (name) { done = true; setCustomerName(name); setNameWaiting(false) } }
+    setNameWaiting(true)
+
     supabase
       .from('mpesa_transactions')
       .select('customer_name')
       .eq('receipt_number', receiptNumber)
-      .single()
-      .then(({ data }) => setCustomerName(data?.customer_name ?? null))
+      .maybeSingle()
+      .then(({ data }) => finish(data?.customer_name))
+
+    const channel = supabase
+      .channel(`mpesa-name-${receiptNumber}`)
+      .on('postgres_changes', {
+        event: '*', schema: 'public', table: 'mpesa_transactions',
+        filter: `receipt_number=eq.${receiptNumber}`,
+      }, payload => finish(payload.new?.customer_name))
+      .subscribe()
+
+    // Safety net in case a live update is missed: re-check every 5 s
+    const poll = setInterval(() => {
+      if (done) return
+      supabase.from('mpesa_transactions').select('customer_name')
+        .eq('receipt_number', receiptNumber).maybeSingle()
+        .then(({ data }) => finish(data?.customer_name))
+    }, 5000)
+    const stop = setTimeout(() => { if (!done) setNameWaiting(false) }, 120_000)
+
+    return () => { supabase.removeChannel(channel); clearInterval(poll); clearTimeout(stop) }
   }, [phase, receiptNumber])
 
   function handlePending({ attemptId, phone, amount }) {
@@ -746,7 +789,7 @@ export default function MpesaPage() {
             <PendingCard phone={stkPhone} amount={stkAmount} onCancel={handleReset} />
           ) : phase === 'success' ? (
             <SuccessCard phone={stkPhone} amount={stkAmount}
-              receiptNumber={receiptNumber} customerName={customerName} onReset={handleReset} />
+              receiptNumber={receiptNumber} customerName={customerName} nameWaiting={nameWaiting} onReset={handleReset} />
           ) : (
             <FailedCard phone={stkPhone} amount={stkAmount}
               message={errorMsg} timedOut={phase === 'timeout'} onRetry={handleRetry} onReset={handleReset} />
